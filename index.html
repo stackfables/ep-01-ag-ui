@@ -1,0 +1,69 @@
+<!doctype html><html><head><meta charset="utf-8"><title>AG-UI POC</title>
+<style>
+:root{--bg:#0e1117;--panel:#161b24;--line:#262d3a;--tx:#e6e9ef;--mut:#8b94a7;--acc:#7c6cff;--g:#3ddc97;--o:#ffb454;--b:#58a6ff;--p:#d58cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:22px/1.45 system-ui,Segoe UI,sans-serif;height:100vh;display:flex;flex-direction:column}
+header{padding:18px 32px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:16px}
+header b{font-size:26px}header span{color:var(--mut);font-size:19px}
+.dot{width:14px;height:14px;border-radius:50%;background:var(--mut)}.dot.live{background:var(--g);box-shadow:0 0 12px var(--g)}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:20px;padding:20px 32px;min-height:0}
+.col{min-width:0;display:flex;flex-direction:column;gap:20px;min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 22px;display:flex;flex-direction:column;min-height:0}
+.panel h3{margin:0 0 10px;font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--mut)}
+#chat{flex:1;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.msg{padding:12px 16px;border-radius:12px;max-width:92%}.user{background:#27304a;align-self:flex-end}.asst{background:#1d2433;border:1px solid var(--line)}
+.tool{border:1px solid var(--o);border-radius:12px;padding:12px 16px;background:#2a2113}.tool .n{color:var(--o);font-weight:600}.tool code{display:block;margin-top:6px;color:#ffd9a0;font-size:19px;word-break:break-all}
+.fl{display:flex;justify-content:space-between;background:#12261e;border:1px solid #1f5a42;border-radius:10px;padding:8px 14px;margin-top:8px;font-size:19px}
+.step{align-self:center;color:var(--b);font-size:17px;border:1px dashed var(--b);padding:2px 14px;border-radius:99px}
+form{display:flex;gap:12px;margin-top:12px}input{flex:1;background:#0b0f15;border:1px solid var(--line);color:var(--tx);border-radius:10px;padding:12px 16px;font-size:21px}
+button{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:0 26px;font-size:21px;cursor:pointer}
+#log{flex:1;overflow:auto;font:16.5px/1.5 ui-monospace,Menlo,monospace}
+.ev{display:flex;gap:10px;white-space:nowrap}.ev i{font-style:normal;color:var(--mut);min-width:34px}.ev b{min-width:230px}.ev s{text-decoration:none;color:var(--mut);overflow:hidden;text-overflow:ellipsis}
+#state{font:17px/1.45 ui-monospace,Menlo,monospace;white-space:pre;overflow:auto;color:#bfe3ff;height:100%}
+.flash{animation:fl .7s}@keyframes fl{from{background:#3b3568}to{background:transparent}}
+</style></head><body>
+<header><div class="dot" id="dot"></div><b>AG-UI</b><span>Trip planner agent · streaming typed events over SSE</span></header>
+<main>
+ <div class="col"><div class="panel" style="flex:1"><h3>Chat &amp; generative UI</h3><div id="chat"></div>
+  <form id="f"><input id="q" autocomplete="off" placeholder="Ask the agent…"><button>Send</button></form></div></div>
+ <div class="col">
+  <div class="panel" style="flex:1.3"><h3>Event stream</h3><div id="log"></div></div>
+  <div class="panel" style="flex:.9"><h3>Shared state (JSON Patch applied)</h3><div id="state" class="flash"></div></div>
+ </div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let state={},n=0,msgs={},tools={};const THREAD='t-'+Math.random().toString(36).slice(2,8);
+const col={RUN:'#3ddc97',STEP:'#58a6ff',TEXT:'#e6e9ef',TOOL:'#ffb454',STATE:'#d58cff'};
+function color(t){return col[t.split('_')[0]]||'#8b94a7'}
+function renderState(){const e=$('state');e.textContent='{\n'+Object.entries(state).map(([k,v])=>Array.isArray(v)?(v.length?`  "${k}": [\n`+v.map(x=>'    '+JSON.stringify(x)).join(',\n')+'\n  ]':`  "${k}": []`):`  "${k}": ${JSON.stringify(v)}`).join(',\n')+'\n}';e.classList.remove('flash');void e.offsetWidth;e.classList.add('flash')}
+function patch(ops){for(const o of ops){const p=o.path.split('/').slice(1);let t=state;for(let i=0;i<p.length-1;i++)t=t[p[i]];const k=p[p.length-1];
+ if(o.op==='add'&&Array.isArray(t)&&k==='-')t.push(o.value);else t[k]=o.value}}
+function log(ev){n++;const d=document.createElement('div');d.className='ev';
+ let s=ev.delta!==undefined&&typeof ev.delta==='string'?JSON.stringify(ev.delta):ev.delta?JSON.stringify(ev.delta):ev.toolCallName||ev.stepName||ev.content||ev.snapshot&&'snapshot'||'';
+ d.innerHTML=`<i>${n}</i><b style="color:${color(ev.type)}">${ev.type}</b><s>${String(s).replace(/</g,'&lt;')}</s>`;
+ $('log').appendChild(d);$('log').scrollTop=1e9}
+function add(el){$('chat').appendChild(el);$('chat').scrollTop=1e9;return el}
+function handle(ev){log(ev);const T=ev.type;
+ if(T==='RUN_STARTED')$('dot').classList.add('live');
+ if(T==='RUN_FINISHED'){$('dot').classList.remove('live');const o=ev.outcome;if(o&&o.type==='interrupt')o.interrupts.forEach(showInterrupt)}
+ if(T==='STEP_STARTED'){const e=document.createElement('div');e.className='step';e.textContent='step: '+ev.stepName;add(e)}
+ if(T==='TEXT_MESSAGE_START'){const e=document.createElement('div');e.className='msg asst';msgs[ev.messageId]=add(e)}
+ if(T==='TEXT_MESSAGE_CONTENT')msgs[ev.messageId].textContent+=ev.delta;
+ if(T==='TOOL_CALL_START'){const e=document.createElement('div');e.className='tool';e.innerHTML=`🔧 <span class="n">${ev.toolCallName}</span><code></code>`;tools[ev.toolCallId]=add(e)}
+ if(T==='TOOL_CALL_ARGS')tools[ev.toolCallId].querySelector('code').textContent+=ev.delta;
+ if(T==='TOOL_CALL_RESULT'){const el=tools[ev.toolCallId];const pr=JSON.parse(ev.content);if(!Array.isArray(pr)){const r=document.createElement('div');r.className='fl';r.innerHTML=`<span>result: ${ev.content}</span>`;el.appendChild(r);$('chat').scrollTop=1e9;return}pr.forEach(f=>{const r=document.createElement('div');r.className='fl';r.innerHTML=`<span>✈ ${f.airline} · ${f.dep}→${f.arr}</span><b>₹${f.price.toLocaleString()}</b>`;el.appendChild(r)});$('chat').scrollTop=1e9}
+ if(T==='STATE_SNAPSHOT'){state=ev.snapshot;renderState()}
+ if(T==='STATE_DELTA'){patch(ev.delta);renderState()}
+}
+function showInterrupt(it){const e=document.createElement('div');e.className='tool';e.style.borderColor='#d58cff';e.style.background='#241a33';
+ e.innerHTML=`<div><b style="color:#d58cff">Approval needed</b> (${it.reason})</div><div style="margin:8px 0">${it.message}</div><button id="ok" style="padding:8px 22px">Approve</button> <button id="no" style="padding:8px 22px;background:#444">Reject</button>`;add(e);
+ const go=(a)=>{e.querySelectorAll('button').forEach(b=>b.disabled=true);stream({threadId:THREAD,messages:[],resume:[{interruptId:it.id,status:'resolved',payload:{approved:a}}]})};
+ e.querySelector('#ok').onclick=()=>go(true);e.querySelector('#no').onclick=()=>go(false)}
+$('f').onsubmit=async e=>{e.preventDefault();const v=$('q').value.trim();if(!v)return;$('q').value='';
+ const u=document.createElement('div');u.className='msg user';u.textContent=v;add(u);
+ stream({threadId:THREAD,messages:[{role:'user',content:v}]})};
+async function stream(body){
+ const r=await fetch('/',{method:'POST',body:JSON.stringify(body)});
+ const rd=r.body.getReader(),dec=new TextDecoder();let buf='';
+ for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
+  while((i=buf.indexOf('\n\n'))>=0){const chunk=buf.slice(0,i);buf=buf.slice(i+2);if(chunk.startsWith('data: '))handle(JSON.parse(chunk.slice(6)))}}}
+</script></body></html>
